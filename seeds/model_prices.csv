@@ -1,0 +1,4 @@
+model,effective_from,effective_to,input_usd_per_mtok,output_usd_per_mtok,cache_read_usd_per_mtok
+nimbus-large,2026-01-01,2026-09-30,3.0,15.0,0.3
+nimbus-large,2026-10-01,2099-12-31,2.5,12.5,0.25
+nimbus-small,2026-01-01,2099-12-31,0.8,4.0,0.08
