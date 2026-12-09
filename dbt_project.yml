@@ -1,0 +1,29 @@
+name: llm_usage_cost
+version: "1.0.0"
+config-version: 2
+profile: llm_usage_cost
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+test-paths: ["tests"]
+
+vars:
+  lookback_days: 3                  # incremental reprocessing window for late telemetry
+  use_cortex_classification: true   # Snowflake only: classify prompts with Cortex AI_CLASSIFY
+  intent_labels: ["data_query", "summarization", "product_help", "writing"]
+
+models:
+  llm_usage_cost:
+    staging:
+      +materialized: view
+    intermediate:
+      +materialized: view
+    marts:
+      +materialized: table
+      +access: public
+
+seeds:
+  llm_usage_cost:
+    +column_types:
+      requested_at: timestamp
