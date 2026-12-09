@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: stg_llm_requests
+    description: Typed LLM request telemetry (OpenTelemetry GenAI-style fields).
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
+      - name: input_tokens
+        description: Prompt tokens, including tokens served from the prompt cache.
+        data_tests: [not_null, non_negative]
+      - name: cache_read_tokens
+        data_tests: [non_negative]
+      - name: model
+        data_tests:
+          - accepted_values: {arguments: {values: [nimbus-large, nimbus-small]}}
+
+  - name: stg_model_prices
+    description: Effective-dated price list per model, USD per million tokens. Illustrative prices.
+    columns:
+      - name: model
+        data_tests: [not_null]
+
+  - name: stg_workspaces
+    description: Customer workspaces with plan and monthly recurring revenue.
+    columns:
+      - name: workspace_id
+        data_tests: [unique, not_null]
+      - name: plan
+        data_tests:
+          - accepted_values: {arguments: {values: [free, pro, enterprise]}}

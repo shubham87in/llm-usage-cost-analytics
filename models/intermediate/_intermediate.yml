@@ -1,0 +1,17 @@
+version: 2
+
+models:
+  - name: int_requests_priced
+    description: Requests joined to the price in force on the request date, with cost_usd.
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
+      - name: input_usd_per_mtok
+        description: Null would mean a model with no price for that date.
+        data_tests: [not_null]
+
+  - name: int_prompt_intents
+    description: One intent label per request. Incremental so each prompt is classified only once.
+    columns:
+      - name: request_id
+        data_tests: [unique, not_null]
