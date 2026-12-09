@@ -1,0 +1,127 @@
+version: 2
+
+models:
+  - name: fct_llm_requests
+    description: >
+      One row per LLM request from Nimbus's AI features, priced at the model price in force that day,
+      with the prompt intent and the workspace's plan.
+    config:
+      contract: {enforced: false}
+      meta: {owner: "@ai-platform", grain: request_id}
+    columns:
+      - name: request_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: workspace_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_workspaces'), field: workspace_id}}
+      - name: feature
+        data_tests:
+          - accepted_values: {arguments: {values: [chat, sql_assistant, summarizer, autocomplete, agent]}}
+      - name: intent
+        description: Prompt intent from Cortex AI_CLASSIFY on Snowflake, keyword baseline elsewhere.
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [data_query, summarization, product_help, writing]}}
+      - name: status
+        data_tests:
+          - accepted_values: {arguments: {values: [ok, error, timeout]}}
+      - name: cost_usd
+        description: Uncached input + cache reads + output tokens at the effective price, in USD.
+        data_tests: [not_null, non_negative]
+      - name: total_tokens
+        data_tests: [non_negative]
+
+  - name: agg_daily_feature_cost
+    description: Daily requests, tokens, cost and latency by feature and model.
+    columns:
+      - name: cost_usd
+        data_tests: [not_null, non_negative]
+
+  - name: workspace_unit_economics
+    description: Monthly AI cost against subscription revenue per workspace.
+    columns:
+      - name: margin_status
+        data_tests:
+          - accepted_values: {arguments: {values: [free_tier_cost, at_risk, watch, healthy]}}
+
+  - name: model_routing_opportunities
+    description: Estimated savings from routing simple intents from the large to the small model.
+
+  - name: metricflow_time_spine
+    description: Daily time spine for the dbt Semantic Layer.
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+
+unit_tests:
+  - name: cost_uses_price_in_force_and_discounts_cache_reads
+    description: The price change on 2026-10-01 applies by request date, and cache reads use the cache price.
+    model: int_requests_priced
+    given:
+      - input: ref('stg_llm_requests')
+        rows:
+          - {request_id: a, request_date: 2026-09-30, model: nimbus-large, input_tokens: 1000000, cache_read_tokens: 0, output_tokens: 0}
+          - {request_id: b, request_date: 2026-10-01, model: nimbus-large, input_tokens: 1000000, cache_read_tokens: 0, output_tokens: 0}
+          - {request_id: c, request_date: 2026-10-01, model: nimbus-large, input_tokens: 1000000, cache_read_tokens: 1000000, output_tokens: 1000000}
+      - input: ref('stg_model_prices')
+        rows:
+          - {model: nimbus-large, effective_from: 2026-01-01, effective_to: 2026-09-30, input_usd_per_mtok: 3.0, output_usd_per_mtok: 15.0, cache_read_usd_per_mtok: 0.3}
+          - {model: nimbus-large, effective_from: 2026-10-01, effective_to: 2099-12-31, input_usd_per_mtok: 2.5, output_usd_per_mtok: 12.5, cache_read_usd_per_mtok: 0.25}
+    expect:
+      rows:
+        - {request_id: a, cost_usd: 3.0}
+        - {request_id: b, cost_usd: 2.5}
+        - {request_id: c, cost_usd: 12.75}
+
+semantic_models:
+  - name: llm_requests
+    description: LLM request telemetry for AI cost and usage metrics.
+    model: ref('fct_llm_requests')
+    defaults: {agg_time_dimension: request_date}
+    entities:
+      - {name: request, type: primary, expr: request_id}
+      - {name: workspace, type: foreign, expr: workspace_id}
+    dimensions:
+      - {name: request_date, type: time, type_params: {time_granularity: day}}
+      - {name: feature, type: categorical}
+      - {name: model, type: categorical}
+      - {name: intent, type: categorical}
+      - {name: plan, type: categorical}
+      - {name: status, type: categorical}
+    measures:
+      - {name: ai_cost_usd, agg: sum, expr: cost_usd}
+      - {name: request_count, agg: count, expr: request_id}
+      - {name: tokens, agg: sum, expr: total_tokens}
+      - {name: failed_request_count, agg: sum, expr: "case when is_success then 0 else 1 end"}
+
+metrics:
+  - name: ai_cost_usd
+    label: AI cost (USD)
+    type: simple
+    type_params: {measure: ai_cost_usd}
+  - name: llm_requests
+    label: LLM requests
+    type: simple
+    type_params: {measure: request_count}
+  - name: llm_tokens
+    label: Tokens
+    type: simple
+    type_params: {measure: tokens}
+  - name: cost_per_request
+    label: Cost per request (USD)
+    type: ratio
+    type_params: {numerator: ai_cost_usd, denominator: llm_requests}
+  - name: failure_rate
+    label: Failure rate
+    type: ratio
+    type_params:
+      numerator: {name: failed_llm_requests}
+      denominator: llm_requests
+  - name: failed_llm_requests
+    label: Failed requests
+    type: simple
+    type_params: {measure: failed_request_count}
