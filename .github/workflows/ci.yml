@@ -1,0 +1,22 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  dbt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: Seeds are reproducible
+        run: python scripts/generate_data.py && git diff --exit-code seeds
+      - name: Build, unit tests and data tests (DuckDB)
+        run: make build
+      - name: Incremental run merges cleanly
+        run: dbt build --profiles-dir . --select fct_llm_requests int_prompt_intents
