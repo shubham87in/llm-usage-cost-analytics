@@ -27,3 +27,5 @@ seeds:
   llm_usage_cost:
     +column_types:
       requested_at: timestamp
+      run_at: timestamp
+      occurred_at: timestamp

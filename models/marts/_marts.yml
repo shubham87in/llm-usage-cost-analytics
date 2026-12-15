@@ -49,6 +49,47 @@ models:
   - name: model_routing_opportunities
     description: Estimated savings from routing simple intents from the large to the small model.
 
+  - name: guardrail_trigger_rates
+    description: >
+      Share of requests on which each guardrail fired, per day, feature and model. One row per guardrail for
+      every (day, feature, model) with traffic, so zero rates are explicit. Built on synthetic guardrail events.
+    config:
+      meta: {grain: "request_date, feature, model, guardrail"}
+    columns:
+      - name: trigger_rate
+        description: Requests with at least one event of this guardrail / requests.
+        data_tests: [not_null, between_zero_and_one]
+      - name: stopped_requests
+        description: Requests the guardrail blocked or refused (vs redacted or flagged and still answered).
+        data_tests: [non_negative]
+
+  - name: eval_score_trend
+    description: >
+      Offline eval pass rate, mean LLM-judge score and eval cost per run, model and feature, with the change
+      since the previous run. Built on synthetic eval results.
+    config:
+      meta: {grain: "run_id, model, feature"}
+    columns:
+      - name: pass_rate
+        data_tests: [not_null, between_zero_and_one]
+      - name: avg_judge_score
+        data_tests: [between_zero_and_one]
+      - name: eval_cost_usd
+        data_tests: [non_negative]
+
+  - name: cost_per_correct_answer
+    description: >
+      Production cost per estimated correct answer, per week, model and feature. Correct answers are estimated
+      as successful requests x that week's eval pass rate for the same model and feature (no production ground
+      truth). Null where there was no eval run that week or the feature has no evals.
+    config:
+      meta: {grain: "usage_week, model, feature"}
+    columns:
+      - name: cost_per_correct_answer_usd
+        data_tests: [non_negative]
+      - name: eval_pass_rate
+        data_tests: [between_zero_and_one]
+
   - name: metricflow_time_spine
     description: Daily time spine for the dbt Semantic Layer.
     time_spine:
@@ -76,6 +117,24 @@ unit_tests:
         - {request_id: a, cost_usd: 3.0}
         - {request_id: b, cost_usd: 2.5}
         - {request_id: c, cost_usd: 12.75}
+
+  - name: cost_per_correct_answer_divides_cost_by_estimated_correct_answers
+    description: Correct answers are successful requests x the same week's pass rate; weeks with no eval get null.
+    model: cost_per_correct_answer
+    given:
+      - input: ref('fct_llm_requests')
+        rows:
+          - {request_date: 2026-10-13, model: nimbus-small, feature: chat, is_success: true, cost_usd: 1.0}
+          - {request_date: 2026-10-14, model: nimbus-small, feature: chat, is_success: true, cost_usd: 1.0}
+          - {request_date: 2026-10-14, model: nimbus-small, feature: chat, is_success: false, cost_usd: 1.0}
+          - {request_date: 2026-10-14, model: nimbus-small, feature: autocomplete, is_success: true, cost_usd: 0.5}
+      - input: ref('eval_score_trend')
+        rows:
+          - {run_date: 2026-10-12, model: nimbus-small, feature: chat, cases: 4, passed_cases: 2, eval_cost_usd: 0.2}
+    expect:
+      rows:
+        - {model: nimbus-small, feature: chat, requests: 3, successful_requests: 2, estimated_correct_answers: 1.0, cost_per_correct_answer_usd: 3.0, eval_cost_per_passed_case_usd: 0.1}
+        - {model: nimbus-small, feature: autocomplete, requests: 1, successful_requests: 1, estimated_correct_answers: null, cost_per_correct_answer_usd: null, eval_cost_per_passed_case_usd: null}
 
 semantic_models:
   - name: llm_requests

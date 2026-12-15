@@ -15,3 +15,9 @@ models:
     columns:
       - name: request_id
         data_tests: [unique, not_null]
+
+  - name: int_eval_results_priced
+    description: Eval cases priced at the model's price in force on the run date (no prompt caching in evals).
+    columns:
+      - name: eval_cost_usd
+        data_tests: [not_null, non_negative]

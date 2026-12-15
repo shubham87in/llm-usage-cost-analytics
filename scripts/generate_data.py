@@ -2,6 +2,12 @@
 
 Shape follows the OpenTelemetry GenAI semantic conventions (model, input/output tokens, latency).
 Prices in seeds/model_prices.csv are ILLUSTRATIVE, not any provider's real price list.
+
+Also generates SYNTHETIC AI-quality telemetry next to the cost data (``generate_quality``):
+weekly offline eval runs (seeds/raw_eval_results.csv) and guardrail events on production
+requests (seeds/raw_guardrail_events.csv). These are made-up numbers with planted stories,
+not results from any real model or the guardrails in the other repos. They use their own random
+generator, so the request telemetry above is unchanged.
 """
 
 import csv
@@ -95,6 +101,88 @@ def main() -> None:
             w.writeheader()
             w.writerows(rows)
     print(f"{len(requests)} requests, {len(workspaces)} workspaces")
+    generate_quality(requests)
+
+
+# --- synthetic AI-quality telemetry -------------------------------------------------------------------
+
+EVAL_FEATURES = {  # feature: (pass probability large, small, input tokens mean, output tokens mean)
+    "chat": (0.92, 0.86, 1800, 450),
+    "sql_assistant": (0.85, 0.62, 3500, 300),
+    "summarizer": (0.90, 0.80, 6000, 250),
+    "agent": (0.70, 0.35, 40000, 3000),
+}
+CASES_PER_FEATURE = 40
+# guardrail: (stage, action, rate by feature); a request can trigger several guardrails
+GUARDRAILS = {
+    "prompt_injection": ("input", "blocked",
+                         {"chat": 0.004, "sql_assistant": 0.004, "summarizer": 0.006, "autocomplete": 0.0, "agent": 0.01}),
+    "topic_scope": ("input", "refused",
+                    {"chat": 0.02, "sql_assistant": 0.005, "summarizer": 0.003, "autocomplete": 0.0, "agent": 0.008}),
+    "sql_policy": ("tool", "blocked",
+                   {"chat": 0.0, "sql_assistant": 0.03, "summarizer": 0.0, "autocomplete": 0.0, "agent": 0.05}),
+    "pii": ("output", "redacted",
+            {"chat": 0.01, "sql_assistant": 0.005, "summarizer": 0.03, "autocomplete": 0.0, "agent": 0.02}),
+    "groundedness": ("output", "flagged",
+                     {"chat": 0.01, "sql_assistant": 0.0, "summarizer": 0.04, "autocomplete": 0.0, "agent": 0.06}),
+}
+
+
+def generate_quality(requests: list[dict]) -> None:
+    """Planted stories: v2 prompts (from 2026-10-12) lift sql_assistant on both models; a bad summarizer
+    prompt regresses the large model in the 2026-09-28 run only; the small model trips the groundedness
+    check about twice as often as the large one."""
+    q = random.Random(23)
+    evals = []
+    run_day = START + timedelta(days=(7 - START.weekday()) % 7)  # first Monday
+    run = 0
+    while run_day < START + timedelta(days=DAYS):
+        run += 1
+        version = "v2" if run_day >= datetime(2026, 10, 12) else "v1"
+        for model in ("nimbus-large", "nimbus-small"):
+            for feature, (p_large, p_small, tin, tout) in EVAL_FEATURES.items():
+                p = p_large if model == "nimbus-large" else p_small
+                if feature == "sql_assistant" and version == "v2":
+                    p += 0.10
+                if feature == "summarizer" and model == "nimbus-large" and run_day == datetime(2026, 9, 28):
+                    p -= 0.30
+                for case in range(1, CASES_PER_FEATURE + 1):
+                    passed = q.random() < p
+                    evals.append({
+                        "eval_result_id": f"ev_{run:02d}_{model}_{feature}_{case:02d}",
+                        "run_id": f"run_{run:02d}",
+                        "run_at": (run_day + timedelta(hours=3)).isoformat(sep=" "),
+                        "prompt_version": version,
+                        "model": model,
+                        "feature": feature,
+                        "case_id": f"{feature}-{case:02d}",
+                        "passed": str(passed).lower(),
+                        "judge_score": round(q.uniform(0.7, 1.0) if passed else q.uniform(0.1, 0.6), 3),
+                        "input_tokens": max(10, int(q.gauss(tin, tin * 0.2))),
+                        "output_tokens": max(5, int(q.gauss(tout, tout * 0.3))),
+                    })
+        run_day += timedelta(days=7)
+
+    events = []
+    for r in requests:
+        for guardrail, (stage, action, rates) in GUARDRAILS.items():
+            rate = rates[r["feature"]] * (2 if guardrail == "groundedness" and r["model"] == "nimbus-small" else 1)
+            if q.random() < rate:
+                at = datetime.fromisoformat(r["requested_at"]) + timedelta(milliseconds=q.randint(5, 2000))
+                events.append({
+                    "event_id": f"gr_{len(events) + 1:06d}",
+                    "request_id": r["request_id"],
+                    "occurred_at": at.isoformat(sep=" ", timespec="seconds"),
+                    "guardrail": guardrail,
+                    "stage": stage,
+                    "action": action,
+                })
+    for name, rows in [("raw_eval_results", evals), ("raw_guardrail_events", events)]:
+        with open(OUT / f"{name}.csv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+    print(f"{len(evals)} eval results, {len(events)} guardrail events (synthetic)")
 
 
 if __name__ == "__main__":
