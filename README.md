@@ -42,6 +42,32 @@ What the marts show on that data (from `make build` on DuckDB):
 
 Weeks without an eval run, and `autocomplete` (no evals), get no estimate (13 of 48 rows). Two tests guard the marts: one checks that every guardrail event lands in exactly one row, the other checks each mart's grain. A unit test pins the cost-per-correct-answer arithmetic.
 
+## Snowflake semantic view and Streamlit app
+
+**Semantic view.** [`snowflake/semantic_view.sql`](snowflake/semantic_view.sql) defines `llm_cost_quality`, a Snowflake [semantic view](https://docs.snowflake.com/en/user-guide/views-semantic/overview) over four marts: requests (`fct_llm_requests`), guardrails (`guardrail_trigger_rates`), evals (`eval_score_trend`) and cost per correct answer. It carries 12 metrics with synonyms and comments, so Cortex Analyst, BI tools and plain SQL (`SELECT ... FROM SEMANTIC_VIEW(...)`, examples in [`semantic_view_queries.sql`](snowflake/semantic_view_queries.sql)) share one definition of AI cost per request, failure rate, guardrail trigger and stop rate, eval pass rate, judge score and cost per correct answer. The tables have different grains and no shared key, so each metric is queried with its own table's dimensions.
+
+It has **not been created on a Snowflake account yet** (no credentials in the session that built it). What is checked: `make semantic-view-check` (run in CI) parses the definition and, on the DuckDB build, confirms each logical table's primary key is unique, evaluates every fact and dimension, evaluates every metric overall and grouped by each dimension, and reconciles total cost and requests with `agg_daily_feature_cost`. A renamed mart column fails the build. Its output on the synthetic data:
+
+| Metric | Value (all data) |
+|---|---:|
+| `requests.ai_cost_usd` | 847.6678 |
+| `requests.llm_requests` | 13,293 |
+| `requests.cost_per_request_usd` | 0.0638 |
+| `requests.failure_rate` | 0.0384 |
+| `guardrails.guardrail_trigger_rate` (mean across the 5 guardrails) | 0.0113 |
+| `guardrails.guardrail_stop_rate` (mean across the 5 guardrails) | 0.0055 |
+| `evals.eval_pass_rate` | 0.7562 |
+| `evals.avg_judge_score` | 0.7301 |
+| `quality_cost.cost_per_correct_answer_usd` | 0.0823 |
+
+**Streamlit app.** [`streamlit/app.py`](streamlit/app.py) reads the same marts: headline cost and quality numbers, daily cost by feature, guardrail trigger and stop rate, eval pass rate by run and model, and cost per correct answer, all filterable by feature and model. It reads the local DuckDB build by default, or Snowflake with `LLM_USAGE_BACKEND=snowflake` and the `SNOWFLAKE_*` variables from `profiles.yml` (needs `snowflake-connector-python`; not run against Snowflake yet). Queries are fixed SQL; filters apply in pandas. Its headline numbers use the same formulas as the semantic view, except the guardrail tiles, which show firings per request across all guardrails. `make app-test` (run in CI) checks the numbers against the semantic view check and renders the app headless.
+
+```bash
+make build && make app     # http://localhost:8501
+```
+
+![Streamlit app on the DuckDB build (synthetic data)](docs/streamlit-app.png)
+
 ## Lineage
 
 ```mermaid
@@ -70,7 +96,7 @@ flowchart LR
 - **AI in the warehouse, paid once.** `classify_intent` is an adapter-dispatched macro: Cortex `AI_CLASSIFY` on Snowflake, a transparent keyword baseline everywhere else. The model is **incremental** so history is never re-classified, the most expensive mistake an AI-in-SQL pipeline can make. Turn it off with `--vars '{use_cortex_classification: false}'`.
 - **Late telemetry.** `fct_llm_requests` merges on `request_id` and reprocesses a configurable lookback window (`lookback_days`), so late events are updated, not dropped or duplicated.
 - **Tests that guard money.** Primary keys, relationships and accepted values, plus a `non_negative` generic test on cost, a singular test that cache reads never exceed input tokens (that would double-count cost), and a reconciliation test that the daily aggregate matches the request fact to the cent.
-- **Semantic layer.** `ai_cost_usd`, `llm_requests`, `cost_per_request` (ratio) and `failure_rate` are defined once in MetricFlow YAML for BI tools and AI agents to query.
+- **Semantic layer.** `ai_cost_usd`, `llm_requests`, `cost_per_request` (ratio) and `failure_rate` are defined once in MetricFlow YAML for BI tools and AI agents to query, and as a Snowflake semantic view (with the AI-quality metrics) for Cortex Analyst.
 
 ## Run it
 
@@ -94,7 +120,9 @@ models/marts          request fact, daily cost, unit economics, routing savings,
                       time spine + semantic layer
 macros/               classify_intent (Cortex / baseline), non_negative and between_zero_and_one tests
 tests/                cost reconciliation, cache-read sanity, guardrail reconciliation, mart grains
-snowflake/            account setup with resource monitor, Cortex cost query
+snowflake/            account setup with resource monitor, Cortex cost query, semantic view + example queries
+streamlit/            Streamlit app over the marts (DuckDB or Snowflake) and its tests
+scripts/              seeded data generator, semantic view check
 ```
 
 ## License
