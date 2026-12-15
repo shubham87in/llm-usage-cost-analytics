@@ -20,3 +20,7 @@ jobs:
         run: make build
       - name: Incremental run merges cleanly
         run: dbt build --profiles-dir . --select fct_llm_requests int_prompt_intents
+      - name: Semantic view expressions evaluate against the marts
+        run: make semantic-view-check
+      - name: Streamlit app (data layer + headless render)
+        run: make app-test

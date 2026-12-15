@@ -1,4 +1,4 @@
-.PHONY: install data build snowflake docs
+.PHONY: install data build snowflake docs semantic-view-check app app-test
 
 install:
 	pip install -r requirements.txt
@@ -15,3 +15,15 @@ snowflake:
 
 docs:
 	dbt docs generate --profiles-dir . && dbt docs serve --profiles-dir .
+
+# Evaluate every expression in snowflake/semantic_view.sql against the DuckDB build (after make build).
+semantic-view-check:
+	python scripts/check_semantic_view.py --markdown
+
+app:
+	pip install -r streamlit/requirements.txt
+	streamlit run streamlit/app.py
+
+app-test:
+	pip install -r streamlit/requirements.txt pytest
+	pytest -q streamlit
