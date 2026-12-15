@@ -17,6 +17,31 @@ It runs on **DuckDB locally with zero setup** and on **Snowflake** with one flag
 
 Prices in `seeds/model_prices.csv` are **illustrative**, not any provider's list price.
 
+## AI quality next to cost
+
+Cost alone rewards the cheapest model, even when it gives wrong answers. Three marts put guardrail and eval data beside the spend:
+
+| Mart | Grain | Answers |
+|---|---|---|
+| `guardrail_trigger_rates` | day × feature × model × guardrail | How often each guardrail fires (prompt injection, topic scope, SQL policy, PII, groundedness), as a share of requests, and how many requests it stopped |
+| `eval_score_trend` | eval run × model × feature | Offline eval pass rate, mean LLM-judge score and eval cost per run, with the change since the last run |
+| `cost_per_correct_answer` | week × model × feature | Production cost divided by *estimated* correct answers (successful requests × that week's eval pass rate for the same model and feature) |
+
+**The eval and guardrail data is synthetic.** `scripts/generate_data.py` generates 2,560 eval results (8 weekly runs × 2 models × 4 features × 40 cases) and 754 guardrail events on the existing requests, with a separate random seed so the cost data is unchanged. It plants three stories: new prompts from 2026-10-12 help `sql_assistant`, a bad summarizer prompt hurts the large model in one run, and the small model trips the groundedness check more often. These are not results from a real model or from the guardrails in the other repos.
+
+What the marts show on that data (from `make build` on DuckDB):
+
+| Question | Answer from the marts |
+|---|---|
+| Which guardrail fires most? | Groundedness on **1.75%** of requests (flag only). SQL policy fires on 1.21% and blocks every one (161 requests). Prompt injection fires on 0.44% (`guardrail_trigger_rates`) |
+| Where? | Agent runs: groundedness **5.9%**, SQL policy **4.2%**. Summarizer: groundedness 3.7%, PII 2.7% |
+| Did routing chat to the small model cost quality? | Since 2026-10-15, chat on the small model trips groundedness on **2.6%** of requests vs **1.3%** on the large model |
+| Did the v2 prompts work? | `sql_assistant` pass rate **0.82 → 0.94** (large) and 0.62 → 0.72 (small), mean of runs before vs after (`eval_score_trend`) |
+| Would CI have caught the bad summarizer prompt? | The 2026-09-28 run shows the large model at **0.63, −0.18** vs the previous run, recovering to 0.90 a week later |
+| Is the small model still cheaper once accuracy counts? | For chat, yes: **$0.0035** per estimated correct answer vs **$0.0102** on the large model. The small model's lower pass rate (0.80 vs 0.92) cuts its cost advantage from 3.5× to 2.9× (`cost_per_correct_answer`) |
+
+Weeks without an eval run, and `autocomplete` (no evals), get no estimate (13 of 48 rows). Two tests guard the marts: one checks that every guardrail event lands in exactly one row, the other checks each mart's grain. A unit test pins the cost-per-correct-answer arithmetic.
+
 ## Lineage
 
 ```mermaid
@@ -31,6 +56,12 @@ flowchart LR
     F & S3 --> A2[workspace_unit_economics]
     F & S2 --> A3[model_routing_opportunities]
     F --> SL{{Semantic layer<br/>ai_cost_usd · cost_per_request · failure_rate}}
+    E[(raw_eval_results<br/>synthetic)] --> S4[stg_eval_results]
+    G[(raw_guardrail_events<br/>synthetic)] --> S5[stg_guardrail_events]
+    S4 & S2 --> I3[int_eval_results_priced]
+    I3 --> Q1[eval_score_trend]
+    F & S5 --> Q2[guardrail_trigger_rates]
+    F & Q1 --> Q3[cost_per_correct_answer]
 ```
 
 ## Engineering choices worth a look
@@ -57,11 +88,12 @@ Regenerate the data with `make data` (seeded, so CI checks it is reproducible).
 ## Layout
 
 ```
-models/staging        typed sources: requests, effective-dated prices, workspaces
-models/intermediate   pricing join, incremental prompt classification
-models/marts          request fact, daily cost, unit economics, routing savings, time spine + semantic layer
-macros/               classify_intent (Cortex / baseline), non_negative test
-tests/                cost reconciliation, cache-read sanity
+models/staging        typed sources: requests, effective-dated prices, workspaces, eval results, guardrail events
+models/intermediate   pricing join, incremental prompt classification, eval pricing
+models/marts          request fact, daily cost, unit economics, routing savings, AI-quality marts,
+                      time spine + semantic layer
+macros/               classify_intent (Cortex / baseline), non_negative and between_zero_and_one tests
+tests/                cost reconciliation, cache-read sanity, guardrail reconciliation, mart grains
 snowflake/            account setup with resource monitor, Cortex cost query
 ```
 
