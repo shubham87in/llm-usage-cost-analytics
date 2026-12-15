@@ -29,3 +29,44 @@ models:
       - name: plan
         data_tests:
           - accepted_values: {arguments: {values: [free, pro, enterprise]}}
+
+  - name: stg_eval_results
+    description: >
+      One row per eval case per offline eval run (pass/fail, LLM-judge score, tokens). SYNTHETIC data from
+      scripts/generate_data.py, with planted stories; not results from any real model.
+    columns:
+      - name: eval_result_id
+        data_tests: [unique, not_null]
+      - name: model
+        data_tests:
+          - accepted_values: {arguments: {values: [nimbus-large, nimbus-small]}}
+      - name: feature
+        data_tests:
+          - accepted_values: {arguments: {values: [chat, sql_assistant, summarizer, agent]}}
+      - name: passed
+        data_tests: [not_null]
+      - name: judge_score
+        data_tests: [not_null, between_zero_and_one]
+      - name: input_tokens
+        data_tests: [non_negative]
+
+  - name: stg_guardrail_events
+    description: >
+      One row per guardrail that triggered on a production request. SYNTHETIC data from
+      scripts/generate_data.py; the guardrail types mirror the layers in the portfolio's agent repos.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: request_id
+        data_tests:
+          - not_null
+          - relationships: {arguments: {to: ref('stg_llm_requests'), field: request_id}}
+      - name: guardrail
+        data_tests:
+          - accepted_values: {arguments: {values: [prompt_injection, topic_scope, sql_policy, pii, groundedness]}}
+      - name: stage
+        data_tests:
+          - accepted_values: {arguments: {values: [input, tool, output]}}
+      - name: action
+        data_tests:
+          - accepted_values: {arguments: {values: [blocked, refused, redacted, flagged]}}
