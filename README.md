@@ -1,5 +1,7 @@
 # LLM Usage & Cost Analytics (dbt + Snowflake)
 
+[![ci](https://github.com/shubham87in/llm-usage-cost-analytics/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shubham87in/llm-usage-cost-analytics/actions/workflows/ci.yml)
+
 **A dbt project that turns raw LLM request telemetry into AI unit economics: what each feature, model and customer costs, who is still profitable after AI spend, and where model routing would save money.**
 
 Every SaaS company that ships AI features now has the same question from finance: *what does the AI actually cost us, per customer?* This project answers it for a fictional company, Nimbus, from request-level telemetry. It uses the fields the OpenTelemetry GenAI conventions standardize: model, input/output/cache tokens, latency, status.
